@@ -31,6 +31,16 @@ const dbmod = require('../db');
   all = await db.loadAll();
   assert(!all.Track03, 'saklama süresi');
   console.log('db saklama süresi OK');
+
+  await db.upsertWeekly(2900, 'w1', { name: 'W', score: 400, time: 70, at: Date.now() });
+  await db.upsertWeekly(2900, 'w1', { name: 'W', score: 450, time: 69, at: Date.now() });
+  await db.upsertSeason('2026-11', 's1', { name: 'S', points: 900, races: 3, at: Date.now() });
+  const wl = await db.loadWeekly(), sl = await db.loadSeason();
+  assert.strictEqual(wl[2900].w1.score, 450, 'weekly upsert');
+  assert.strictEqual(sl['2026-11'].s1.points, 900, 'season upsert');
+  await db.deleteById('w1'); await db.deleteById('s1');
+  assert(!(await db.loadWeekly())[2900] && !(await db.loadSeason())['2026-11'], 'weekly/season silme');
+  console.log('db haftalık/sezon OK');
   console.log('veritabanı testleri geçti');
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });

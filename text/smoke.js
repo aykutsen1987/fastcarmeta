@@ -115,10 +115,61 @@ function client(name, id) {
   assert.strictEqual((await post('/api/score', { track: 'Track03', id: delId, name: 'Silinecek', score: 500, time: 60 })).code, 200);
   assert.strictEqual((await get('/api/leaderboard?track=Track03&id=' + delId)).rank, 1, 'skor yazılmadı');
   const dr = await post('/api/delete', { id: delId });
-  assert(dr.code === 200 && dr.body.removed === 1, 'silme çalışmadı');
+  assert(dr.code === 200 && dr.body.removed >= 1, 'silme çalışmadı');
   assert.strictEqual((await get('/api/leaderboard?track=Track03&id=' + delId)).rank, 0, 'kayıt silinmedi');
   assert.strictEqual((await post('/api/delete', { id: '../x' })).code, 400, 'kötü kimlik reddedilmeli');
   console.log('veri silme OK');
+
+  // ---- özel oda (kodla)
+  const h1 = client('Host', '33333333-9999'), h2 = client('Konuk', '44444444-0000'), h3 = client('Yabanci', '55555555-1111');
+  await h1.open; await h2.open; await h3.open;
+  h1.send({ t: 'hello', id: h1.id, name: 'Host', car: 'sedan', paint: 5 });
+  h2.send({ t: 'hello', id: h2.id, name: 'Konuk', car: 'taxi', paint: 9 });
+  h3.send({ t: 'hello', id: h3.id, name: 'Yabanci', car: 'suv' });
+  await wait(200);
+  h1.send({ t: 'create', track: 'Track05', laps: 2 });
+  await wait(200);
+  const rm = h1.last('room');
+  assert(rm && rm.priv === true && /^[A-Z0-9]{4}$/.test(rm.code) && rm.host === h1.last('welcome').pid, 'özel oda kurulmadı');
+  h3.send({ t: 'join', track: 'Track05', laps: 2 });                 // herkese açık eşleşme özel odaya girmemeli
+  await wait(200);
+  assert(!rm.players.some((x) => x.name === 'Yabanci') && h1.last('room').players.length === 1, 'özel odaya dışarıdan girildi');
+  h3.send({ t: 'leave' });
+  h2.send({ t: 'join', code: 'zzzz' });
+  await wait(150);
+  assert(h2.last('error') && h2.last('error').err === 'room_not_found', 'yanlış kod reddedilmeli');
+  h2.send({ t: 'join', code: rm.code.toLowerCase() });
+  await wait(200);
+  const rm2 = h1.last('room');
+  assert(rm2.players.length === 2 && rm2.players.find((x) => x.name === 'Konuk').paint === 9, 'koda katılma / boya aktarımı hatalı');
+  h2.send({ t: 'start' });                                          // host değil: başlatamaz
+  await wait(3600);
+  assert(!h1.last('go'), 'host olmayan başlattı');
+  h1.send({ t: 'start' });
+  await wait(4200);
+  const gh = h2.last('go');
+  assert(gh && gh.track === 'Track05' && gh.players.length === 2 && gh.laps === 2, 'özel oda yarışı başlamadı');
+  console.log('özel oda OK:', rm.code);
+
+  // ---- haftalık turnuva ve sezon
+  const wk = await get('/api/weekly?id=zzzzzzzz-0000');
+  assert(wk.track && wk.endsAt > Date.now() && Array.isArray(wk.list), 'weekly yanıtı hatalı');
+  const wid = 'week-test-0000-1111';
+  assert.strictEqual((await post('/api/score', { track: wk.track, id: wid, name: 'Turnuva', score: 700, time: 80 })).code, 200);
+  const wk2 = await get('/api/weekly?id=' + wid);
+  assert(wk2.rank === 1 && wk2.list[0].name === 'Turnuva' && wk2.list[0].score === 700, 'haftalık puan yazılmadı');
+  const other = ['Track01', 'Track02', 'Track03', 'Track04'].find((t) => t !== wk.track);
+  const wid2 = 'week-test-2222-3333';
+  await post('/api/score', { track: other, id: wid2, name: 'BaskaPist', score: 900, time: 80 });
+  assert.strictEqual((await get('/api/weekly?id=' + wid2)).rank, 0, 'başka pist haftalığa girmemeli');
+  const ss = await get('/api/season?id=' + wid);
+  assert(ss.season && ss.rank === 1 && ss.list[0].score === 600, 'sezon puanı hatalı (üst sınır 600 beklenir): ' + JSON.stringify(ss.list[0]));
+  await post('/api/score', { track: wk.track, id: wid, name: 'Turnuva', score: 500, time: 80 });    // çok sık: sezona eklenmez
+  assert.strictEqual((await get('/api/season?id=' + wid)).list[0].score, 600, 'sık gönderim sezonu artırmamalı');
+  await post('/api/delete', { id: wid });
+  assert.strictEqual((await get('/api/weekly?id=' + wid)).rank, 0, 'haftalık kayıt silinmedi');
+  assert.strictEqual((await get('/api/season?id=' + wid)).rank, 0, 'sezon kaydı silinmedi');
+  console.log('haftalık + sezon OK:', wk.track);
 
   // tek başına yarış (yapay zekâ dolgusu)
   const s = client('Solo', 'cccccccc-3333');
